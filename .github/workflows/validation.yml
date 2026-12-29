@@ -1,0 +1,25 @@
+name: validation
+on: {push: {branches: [validation]}}
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version-file: ".python-version"}
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          set +e; mkdir ../v; cp .validation/* ../v
+          curl -sL https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-amd64.tar.gz | tar xz -C .. --strip-components=1 prometheus-3.5.0.linux-amd64/promtool
+          uv sync -q --all-extras --dev 2>&1 | tail -3; ls pkg
+          t() { echo "== $1"; uv run -q --all-extras --dev pytest -q 2>&1 | grep -E '^(FAILED|ERROR)|passed|failed'; }
+          t base; cat ../v/new_tests.txt > test/stdlib/acceptance_test.py; t "original with new tests"
+          cat ../v/fix.txt > heracles/ql/prelude.py; t fixed; uv run -q --all-extras --dev mypy heracles | tail -2; uvx -q ruff check heracles/ql/prelude.py | tail -3; uvx -q ruff format --check heracles/ql/prelude.py test/stdlib/acceptance_test.py
+          cd ..; for w in generated without; do (cd heracles-ql && uv run -q python ../v/h.py $w >/dev/null; mv $w.yml ..); echo "-- promtool $w"; ./promtool test rules $w.yml; done; cd heracles-ql
+          git config user.name x; git config user.email x@example.invalid; git add heracles/ql/prelude.py test; git commit -qm fix
+          git fetch -q https://github.com/hudson-trading/heracles-ql pull/15/head && git merge -q --no-edit FETCH_HEAD 2>&1 | tail -3
+          git diff --name-only --diff-filter=U; git diff | head -60
+          git diff --quiet --diff-filter=U && t "merged with PR 15"
